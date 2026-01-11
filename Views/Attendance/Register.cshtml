@@ -1,0 +1,80 @@
+﻿@{
+    ViewData["Title"] = "Registrar Estudiante";
+}
+
+<div class="container text-center mt-4">
+    <h2 class="mb-4">Registro Facial de Estudiantes</h2>
+
+    <div class="row justify-content-center">
+        <div class="col-md-6">
+            <input type="text" id="txtNombre" class="form-control mb-3" placeholder="Ingrese Nombre Completo del Estudiante" />
+
+            <div style="position: relative; display: inline-block;">
+                <video id="video" width="640" height="480" autoplay muted style="border-radius: 10px; border: 1px solid #ccc;"></video>
+            </div>
+
+            <br />
+            <button id="btnGuardar" class="btn btn-primary btn-lg mt-3" disabled>
+                <i class="bi bi-camera"></i> Capturar y Guardar
+            </button>
+
+            <p id="status" class="mt-3 text-muted">Cargando modelos de IA...</p>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script>
+    const video = document.getElementById('video');
+    const status = document.getElementById('status');
+    const btnGuardar = document.getElementById('btnGuardar');
+    const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+
+    // 1. Cargar Modelos
+    Promise.all([
+        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]).then(startVideo);
+
+    function startVideo() {
+        navigator.mediaDevices.getUserMedia({ video: {} })
+            .then(stream => video.srcObject = stream)
+            .catch(err => console.error(err));
+        status.innerText = "Sistema listo. Ingrese nombre y presione guardar.";
+        btnGuardar.disabled = false;
+    }
+
+    // 2. Guardar
+    btnGuardar.addEventListener('click', async () => {
+        const nombre = document.getElementById('txtNombre').value;
+        if(!nombre) { alert("Por favor escriba un nombre."); return; }
+
+        status.innerText = "Escaneando rostro...";
+
+        // Detectar rostro
+        const detection = await faceapi.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
+
+        if (detection) {
+            const descriptorJson = JSON.stringify(Array.from(detection.descriptor));
+
+            // Enviar a C#
+            const response = await fetch('/Attendance/SaveStudent', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fullName: nombre, faceDescriptor: descriptorJson })
+            });
+
+            if(response.ok) {
+                alert("✅ Estudiante registrado correctamente");
+                document.getElementById('txtNombre').value = "";
+                status.innerText = "Listo para el siguiente estudiante.";
+            } else {
+                alert("Error al guardar.");
+            }
+        } else {
+            alert("❌ No se detectó ningún rostro. Asegúrate de tener buena luz.");
+            status.innerText = "Intente de nuevo.";
+        }
+    });
+</script>

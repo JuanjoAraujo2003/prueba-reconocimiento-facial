@@ -1,0 +1,112 @@
+﻿@{
+    ViewData["Title"] = "Toma de Asistencia";
+}
+
+<div class="text-center mt-3">
+    <h2>Toma de Asistencia Automática</h2>
+    <p class="text-muted">Acerca tu rostro a la cámara para marcar asistencia</p>
+
+    <div style="position: relative; display: inline-block;">
+        <video id="video" width="640" height="480" autoplay muted style="border-radius: 10px;"></video>
+        <canvas id="overlay" style="position: absolute; top: 0; left: 0;"></canvas>
+    </div>
+
+    <div id="mensaje" class="alert alert-secondary mt-3 mx-auto" style="max-width: 600px;">
+        Cargando sistema...
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script>
+    const video = document.getElementById('video');
+    const mensaje = document.getElementById('mensaje');
+    let faceMatcher = null;
+    let isProcessing = false;
+
+    const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+
+    async function iniciar() {
+        await Promise.all([
+            faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+            faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+            faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+
+        // Obtener rostros de la BD
+        const res = await fetch('/Attendance/GetAllFaces');
+        const students = await res.json();
+
+        if (students.length === 0) {
+            mensaje.innerText = "No hay estudiantes registrados. Vaya a 'Registrar' primero.";
+            return;
+        }
+
+        // Crear Matcher
+        const labeledDescriptors = students.map(s => {
+            const descriptor = new Float32Array(JSON.parse(s.faceDescriptor));
+            return new faceapi.LabeledFaceDescriptors(s.id.toString(), [descriptor]);
+        });
+
+        faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.6);
+
+        // Iniciar Cámara
+        navigator.mediaDevices.getUserMedia({ video: {} }).then(stream => video.srcObject = stream);
+        mensaje.innerText = "Sistema Activo. Esperando estudiantes...";
+        mensaje.className = "alert alert-primary mt-3 mx-auto";
+    }
+
+    iniciar();
+
+    video.addEventListener('play', () => {
+        const canvas = document.getElementById('overlay');
+        faceapi.matchDimensions(canvas, { width: video.width, height: video.height });
+
+        // Loop de detección cada 500ms
+        setInterval(async () => {
+            if (isProcessing || !faceMatcher) return;
+
+            const detections = await faceapi.detectAllFaces(video).withFaceLandmarks().withFaceDescriptors();
+            const resizedDetections = faceapi.resizeResults(detections, { width: video.width, height: video.height });
+
+            canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+
+            const results = resizedDetections.map(d => faceMatcher.findBestMatch(d.descriptor));
+
+            results.forEach((result, i) => {
+                const box = resizedDetections[i].detection.box;
+                const drawBox = new faceapi.draw.DrawBox(box, { label: result.toString() });
+                drawBox.draw(canvas);
+
+                if (result.label !== 'unknown') {
+                    registrarAsistenciaBackend(result.label);
+                }
+            });
+        }, 500);
+    });
+
+    async function registrarAsistenciaBackend(id) {
+        isProcessing = true; 
+
+        try {
+            const res = await fetch('/Attendance/MarkAttendance', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: id
+            });
+            const data = await res.json();
+
+            mensaje.innerText = data.message;
+            mensaje.className = data.success ? "alert alert-success mt-3 mx-auto" : "alert alert-warning mt-3 mx-auto";
+
+            
+            setTimeout(() => {
+                isProcessing = false;
+                mensaje.innerText = "Sistema Activo. Esperando siguiente...";
+                mensaje.className = "alert alert-primary mt-3 mx-auto";
+            }, 3000);
+
+        } catch (error) {
+            isProcessing = false;
+        }
+    }
+</script>
